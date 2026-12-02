@@ -1185,6 +1185,7 @@ export default function App() {
 
   const handleOpenAdModal = () => {
     if (adsWatched >= dailyAdLimit || isBanned) return;
+    window.open("https://uplcm.com/4/12404382", "_blank", "noopener,noreferrer");
     setAdEarlyNotice(null);
     setAdClaimed(false);
     setAdSecondsLeft(AD_COUNTDOWN_SECONDS);
