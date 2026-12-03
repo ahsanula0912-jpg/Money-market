@@ -43,6 +43,7 @@ import {
 const DEFAULT_ADMIN_PIN = '2026';
 const ADMIN_PIN_STORAGE_KEY = 'mm_admin_pin';
 const LOCAL_STATE_STORAGE_KEY = 'mm_app_state_v1';
+const BOT_USERNAME = 'MoneyMarketTask_bot';
 const AD_COUNTDOWN_SECONDS = 15;
 const BDT_PER_USDT = 120;
 
@@ -329,7 +330,10 @@ async function fetchSettingsFromSupabase(): Promise<DbAppSettings | null> {
     referral_reward_bdt: Number(data.referral_reward_bdt ?? 3),
     referral_required_ads: Number(data.referral_required_ads ?? 20),
     referral_required_tasks: Number(data.referral_required_tasks ?? 10),
-    admin_pin: typeof data.admin_pin === 'string' && data.admin_pin ? data.admin_pin : DEFAULT_ADMIN_PIN,
+    admin_pin:
+      typeof data.admin_pin === 'string' && data.admin_pin
+        ? data.admin_pin
+        : DEFAULT_ADMIN_PIN,
   };
 }
 
@@ -447,11 +451,11 @@ async function updateUserInSupabase(
 // ============================================================================
 const DEFAULT_SETTINGS: DbAppSettings = {
   daily_ad_limit: 20,
-  reward_per_ad_bdt: 0.2, // প্রতি বিজ্ঞাপনে ২০ পয়সা (৳0.20)
+  reward_per_ad_bdt: 0.2,
   min_withdraw_bdt: 200,
-  referral_reward_bdt: 3, // প্রতি সফল রেফারে ৳3.00
-  referral_required_ads: 20, // রেফার গণনা হতে ২০টি বিজ্ঞাপন দেখতে হবে
-  referral_required_tasks: 10, // এবং ১০টি টাস্ক সম্পন্ন করতে হবে
+  referral_reward_bdt: 3,
+  referral_required_ads: 20,
+  referral_required_tasks: 10,
   admin_pin: DEFAULT_ADMIN_PIN,
 };
 
@@ -725,7 +729,7 @@ export default function App() {
   const tapResetTimerRef = useRef<number | null>(null);
   const pinInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Compute current user identity & referral links
+  // Compute current user identity & unique per-user referral links
   const currentUserId = useMemo(() => {
     return tgUser?.id ? String(tgUser.id) : 'local-user';
   }, [tgUser]);
@@ -737,14 +741,14 @@ export default function App() {
   }, [tgUser]);
 
   const userHandle = tgUser?.username ? `@${tgUser.username}` : 'অ্যাকাউন্ট সংযুক্ত';
-  const referralCode = tgUser?.id ? `MM-${tgUser.id}` : 'MM-REF';
-  const telegramInviteLink = tgUser?.id
-    ? `https://t.me/MoneyMarketBot?start=${tgUser.id}`
-    : 'https://t.me/MoneyMarketBot?start=local-user';
+  const referralCode = `MM-${currentUserId}`;
+  const telegramInviteLink = `https://t.me/${BOT_USERNAME}?start=${encodeURIComponent(
+    currentUserId
+  )}`;
   const webInviteLink =
     typeof window !== 'undefined'
       ? `${window.location.origin}/?start=${encodeURIComponent(currentUserId)}`
-      : `https://t.me/MoneyMarketBot?start=${currentUserId}`;
+      : telegramInviteLink;
   const telegramShareUrl = `https://t.me/share/url?url=${encodeURIComponent(
     telegramInviteLink
   )}&text=${encodeURIComponent(
@@ -802,7 +806,19 @@ export default function App() {
 
     // Register current user cleanly in local users registry without wiping stored users
     setAdminUsers((prev) => {
-      if (prev.some((u) => u.id === activeId)) return prev;
+      const exists = prev.some((u) => u.id === activeId);
+      if (exists) {
+        return prev.map((u) =>
+          u.id === activeId
+            ? {
+                ...u,
+                display_name: activeName,
+                username: activeHandle || u.username,
+                referred_by: u.referred_by ?? validReferrer,
+              }
+            : u
+        );
+      }
       return [
         {
           id: activeId,
@@ -865,7 +881,7 @@ export default function App() {
           setBalanceBdt(roundBdt(existingUser.balance_bdt));
           setAdsWatched(existingUser.ads_watched);
           setTasksCompleted(existingUser.tasks_completed);
-          setReferredBy(existingUser.referred_by);
+          setReferredBy(existingUser.referred_by ?? validReferrer);
           setReferralCredited(existingUser.referral_credited);
           setIsBanned(existingUser.is_banned);
           setAdminUsers(remoteUsers);
@@ -1008,7 +1024,7 @@ export default function App() {
     };
   }, []);
 
-  // Check and credit referrer once user qualifies (20 ads + 10 tasks)
+  // Check and credit referrer once invited user qualifies (20 ads + 10 tasks)
   const checkAndCreditReferrer = async (
     nextAdsWatched: number,
     nextTasksCompleted: number
@@ -1028,14 +1044,16 @@ export default function App() {
 
     setReferralCredited(true);
 
-    // Credit referrer locally
     setAdminUsers((prev) =>
       prev.map((u) => {
         if (u.id === currentUserId) {
           return { ...u, referral_credited: true };
         }
         if (u.id === referredBy) {
-          return { ...u, balance_bdt: roundBdt(u.balance_bdt + referralRewardBdt) };
+          return {
+            ...u,
+            balance_bdt: roundBdt(u.balance_bdt + referralRewardBdt),
+          };
         }
         return u;
       })
@@ -1053,7 +1071,9 @@ export default function App() {
           const updatedReferrerBalance = roundBdt(
             Number(referrerRow.balance_bdt ?? 0) + referralRewardBdt
           );
-          await updateUserInSupabase(referredBy, { balance_bdt: updatedReferrerBalance });
+          await updateUserInSupabase(referredBy, {
+            balance_bdt: updatedReferrerBalance,
+          });
         }
       } catch {
         // Ignore network errors
@@ -1185,7 +1205,7 @@ export default function App() {
 
   const handleOpenAdModal = () => {
     if (adsWatched >= dailyAdLimit || isBanned) return;
-    window.open("https://uplcm.com/4/12404382", "_blank", "noopener,noreferrer");
+    window.open('https://uplcm.com/4/12404382', '_blank', 'noopener,noreferrer');
     setAdEarlyNotice(null);
     setAdClaimed(false);
     setAdSecondsLeft(AD_COUNTDOWN_SECONDS);
@@ -1427,7 +1447,9 @@ export default function App() {
       category: newTaskCategory,
       members: 'নতুন',
       url: safeUrl,
-      description: `${newTaskCategory === 'channel' ? 'টেলিগ্রাম চ্যানেল' : 'টেলিগ্রাম গ্রুপ'}-এ যুক্ত হয়ে ভেরিফাই করুন।`,
+      description: `${
+        newTaskCategory === 'channel' ? 'টেলিগ্রাম চ্যানেল' : 'টেলিগ্রাম গ্রুপ'
+      }-এ যুক্ত হয়ে ভেরিফাই করুন।`,
       reward_bdt: rewardBdt,
     };
 
@@ -3211,7 +3233,7 @@ export default function App() {
 
                         <div>
                           <label className="block text-xs text-[#94A3B8] mb-1.5">
-                            টেলিগ্রাম ইনভাইট লিংক
+                            টেলিগ্রাম ইনভাইট লিংক (@{BOT_USERNAME})
                           </label>
                           <div className="flex items-center gap-2">
                             <div className="flex-1 min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#07090C]/90 border border-white/[0.09] font-mono text-xs text-[#CBD5E1] truncate flex items-center">
@@ -3900,4 +3922,4 @@ export default function App() {
       </AnimatePresence>
     </div>
   );
-}
+  }
